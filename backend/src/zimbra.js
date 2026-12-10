@@ -1,5 +1,21 @@
 import { config } from './config.js';
 
+const timestamp = () => new Date().toISOString();
+
+const formatFetchError = (error) => {
+  const details = { name: error?.name, message: error?.message };
+  if (error?.cause) {
+    details.cause = {
+      code: error.cause.code,
+      errno: error.cause.errno,
+      syscall: error.cause.syscall,
+      hostname: error.cause.hostname,
+      message: error.cause.message
+    };
+  }
+  return details;
+};
+
 export class MailError extends Error {
   constructor(message, status = 502) {
     super(message);
@@ -42,6 +58,7 @@ export const authenticateZimbra = async (email, password, { baseUrl = config.zim
       signal: AbortSignal.timeout(15_000)
     });
   } catch (error) {
+    console.error(`[${timestamp()}] [zimbra:auth] Erreur réseau (${soapUrl}):`, formatFetchError(error));
     if (error.name === 'TimeoutError' || error.name === 'AbortError') {
       throw new MailError('Le serveur de messagerie a mis trop de temps à répondre.', 504);
     }
@@ -67,11 +84,13 @@ export const authenticateZimbra = async (email, password, { baseUrl = config.zim
       throw new MailError('Identifiant ou mot de passe de messagerie incorrect.', 401);
     }
 
+    console.error(`[${timestamp()}] [zimbra:auth] Fault Zimbra (${response.status}):`, { errorCode, faultReason });
     throw new MailError(`Échec d'authentification Zimbra : ${faultReason || 'erreur de connexion'}`, 502);
   }
 
   const authToken = data?.Body?.AuthResponse?.authToken?.[0]?._content;
   if (!authToken) {
+    console.error(`[${timestamp()}] [zimbra:auth] Jeton absent (HTTP ${response.status})`);
     throw new MailError("Jeton d'authentification introuvable dans la réponse de la messagerie.", 502);
   }
 
@@ -100,6 +119,7 @@ export const uploadZimbraAttachment = async (
       signal: AbortSignal.timeout(30_000)
     });
   } catch (error) {
+    console.error(`[${timestamp()}] [zimbra:upload] Erreur réseau (${uploadUrl}):`, formatFetchError(error));
     if (error.name === 'TimeoutError' || error.name === 'AbortError') {
       throw new MailError('Le téléversement de la pièce jointe a expiré.', 504);
     }
@@ -119,7 +139,7 @@ export const uploadZimbraAttachment = async (
     return match[1];
   }
 
-  console.error('Réponse téléversement Zimbra inattendue :', response.status, rawText);
+  console.error(`[${timestamp()}] [zimbra:upload] Réponse inattendue (HTTP ${response.status}):`, rawText);
   throw new MailError("Échec du téléversement de l'attestation sur le serveur de messagerie.", 502);
 };
 
@@ -174,6 +194,7 @@ export const sendZimbraMail = async (
       signal: AbortSignal.timeout(30_000)
     });
   } catch (error) {
+    console.error(`[${timestamp()}] [zimbra:send] Erreur réseau (${soapUrl}):`, formatFetchError(error));
     if (error.name === 'TimeoutError' || error.name === 'AbortError') {
       throw new MailError("L'envoi de l'e-mail a expiré.", 504);
     }
@@ -184,12 +205,12 @@ export const sendZimbraMail = async (
 
   if (data?.Body?.Fault) {
     const reason = data.Body.Fault.Reason?.Text || "Erreur lors de l'envoi";
-    console.error('Échec SendMsg Zimbra :', data.Body.Fault);
+    console.error(`[${timestamp()}] [zimbra:send] Échec SendMsg:`, data.Body.Fault);
     throw new MailError(`Échec de l'envoi du mail via Zimbra : ${reason}`, 502);
   }
 
   if (!response.ok || !data?.Body?.SendMsgResponse) {
-    console.error('Réponse SendMsg inattendue :', response.status, data);
+    console.error(`[${timestamp()}] [zimbra:send] Réponse inattendue (HTTP ${response.status}):`, data);
     throw new MailError("Échec de la distribution de l'e-mail par le serveur de messagerie.", 502);
   }
 
