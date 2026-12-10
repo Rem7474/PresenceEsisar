@@ -13,6 +13,7 @@ const upload = multer({
 });
 
 const isBoundedString = (value, max) => typeof value === 'string' && value.length > 0 && value.length <= max;
+const sanitizeLog = (value) => String(value ?? '').replace(/[\r\n]/g, ' ');
 
 export const createApp = ({ sendPresenceEmail = defaultSend, smtpEnabled = config.zimbra.enabled } = {}) => {
   const app = express();
@@ -44,6 +45,18 @@ export const createApp = ({ sendPresenceEmail = defaultSend, smtpEnabled = confi
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: { error: 'Trop de tentatives, réessayez dans quelques minutes.' }
+  });
+
+  app.use('/api', (req, res, next) => {
+    if (req.path === '/health') return next();
+    const start = Date.now();
+    res.on('finish', () => {
+      const duration = Date.now() - start;
+      console.log(
+        `[${new Date().toISOString()}] ${sanitizeLog(req.method)} ${sanitizeLog(req.originalUrl)} ${res.statusCode} ${duration}ms`
+      );
+    });
+    next();
   });
 
   app.get('/api/health', (_req, res) => {
@@ -111,15 +124,25 @@ export const createApp = ({ sendPresenceEmail = defaultSend, smtpEnabled = confi
   });
 
   // Le middleware d'erreur Express doit déclarer 4 arguments.
-  app.use((error, _req, res, _next) => {
-    if (error instanceof MailError) return res.status(error.status).json({ error: error.message });
+  app.use((error, req, res, _next) => {
+    const ts = new Date().toISOString();
+    if (error instanceof MailError) {
+      const log = error.status >= 500 ? console.error : console.warn;
+      log(
+        `[${ts}] [mail] ${sanitizeLog(req.method)} ${sanitizeLog(req.originalUrl)} -> ${error.status}: ${sanitizeLog(error.message)}`
+      );
+      return res.status(error.status).json({ error: error.message });
+    }
     if (error instanceof multer.MulterError) {
       const tooBig = error.code === 'LIMIT_FILE_SIZE';
+      console.warn(
+        `[${ts}] [upload] ${sanitizeLog(req.method)} ${sanitizeLog(req.originalUrl)} -> ${sanitizeLog(error.code)}`
+      );
       return res
         .status(tooBig ? 413 : 400)
         .json({ error: tooBig ? 'Fichier trop volumineux (10 Mo max).' : 'Requête invalide.' });
     }
-    console.error('Erreur inattendue:', error);
+    console.error(`[${ts}] Erreur inattendue:`, error);
     res.status(500).json({ error: 'Erreur interne du serveur.' });
   });
 
