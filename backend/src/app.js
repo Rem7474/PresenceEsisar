@@ -46,6 +46,16 @@ export const createApp = ({ sendPresenceEmail = defaultSend, smtpEnabled = confi
     message: { error: 'Trop de tentatives, réessayez dans quelques minutes.' }
   });
 
+  app.use('/api', (req, res, next) => {
+    if (req.path === '/health') return next();
+    const start = Date.now();
+    res.on('finish', () => {
+      const duration = Date.now() - start;
+      console.log(`[${new Date().toISOString()}] ${req.method} ${req.originalUrl} ${res.statusCode} ${duration}ms`);
+    });
+    next();
+  });
+
   app.get('/api/health', (_req, res) => {
     res.set('Cache-Control', 'no-store').json({ status: 'ok' });
   });
@@ -111,15 +121,21 @@ export const createApp = ({ sendPresenceEmail = defaultSend, smtpEnabled = confi
   });
 
   // Le middleware d'erreur Express doit déclarer 4 arguments.
-  app.use((error, _req, res, _next) => {
-    if (error instanceof MailError) return res.status(error.status).json({ error: error.message });
+  app.use((error, req, res, _next) => {
+    const ts = new Date().toISOString();
+    if (error instanceof MailError) {
+      const log = error.status >= 500 ? console.error : console.warn;
+      log(`[${ts}] [mail] ${req.method} ${req.originalUrl} -> ${error.status}: ${error.message}`);
+      return res.status(error.status).json({ error: error.message });
+    }
     if (error instanceof multer.MulterError) {
       const tooBig = error.code === 'LIMIT_FILE_SIZE';
+      console.warn(`[${ts}] [upload] ${req.method} ${req.originalUrl} -> ${error.code}`);
       return res
         .status(tooBig ? 413 : 400)
         .json({ error: tooBig ? 'Fichier trop volumineux (10 Mo max).' : 'Requête invalide.' });
     }
-    console.error('Erreur inattendue:', error);
+    console.error(`[${ts}] Erreur inattendue:`, error);
     res.status(500).json({ error: 'Erreur interne du serveur.' });
   });
 
