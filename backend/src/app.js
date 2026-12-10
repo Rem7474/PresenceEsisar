@@ -13,6 +13,7 @@ const upload = multer({
 });
 
 const isBoundedString = (value, max) => typeof value === 'string' && value.length > 0 && value.length <= max;
+const sanitizeLog = (value) => String(value ?? '').replace(/[\r\n]/g, ' ');
 
 export const createApp = ({ sendPresenceEmail = defaultSend, smtpEnabled = config.zimbra.enabled } = {}) => {
   const app = express();
@@ -51,7 +52,9 @@ export const createApp = ({ sendPresenceEmail = defaultSend, smtpEnabled = confi
     const start = Date.now();
     res.on('finish', () => {
       const duration = Date.now() - start;
-      console.log(`[${new Date().toISOString()}] ${req.method} ${req.originalUrl} ${res.statusCode} ${duration}ms`);
+      console.log(
+        `[${new Date().toISOString()}] ${sanitizeLog(req.method)} ${sanitizeLog(req.originalUrl)} ${res.statusCode} ${duration}ms`
+      );
     });
     next();
   });
@@ -125,12 +128,16 @@ export const createApp = ({ sendPresenceEmail = defaultSend, smtpEnabled = confi
     const ts = new Date().toISOString();
     if (error instanceof MailError) {
       const log = error.status >= 500 ? console.error : console.warn;
-      log(`[${ts}] [mail] ${req.method} ${req.originalUrl} -> ${error.status}: ${error.message}`);
+      log(
+        `[${ts}] [mail] ${sanitizeLog(req.method)} ${sanitizeLog(req.originalUrl)} -> ${error.status}: ${sanitizeLog(error.message)}`
+      );
       return res.status(error.status).json({ error: error.message });
     }
     if (error instanceof multer.MulterError) {
       const tooBig = error.code === 'LIMIT_FILE_SIZE';
-      console.warn(`[${ts}] [upload] ${req.method} ${req.originalUrl} -> ${error.code}`);
+      console.warn(
+        `[${ts}] [upload] ${sanitizeLog(req.method)} ${sanitizeLog(req.originalUrl)} -> ${sanitizeLog(error.code)}`
+      );
       return res
         .status(tooBig ? 413 : 400)
         .json({ error: tooBig ? 'Fichier trop volumineux (10 Mo max).' : 'Requête invalide.' });

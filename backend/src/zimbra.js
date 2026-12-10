@@ -1,6 +1,7 @@
 import { config } from './config.js';
 
 const timestamp = () => new Date().toISOString();
+const sanitizeLog = (value) => String(value ?? '').replace(/[\r\n]/g, ' ');
 
 const formatFetchError = (error) => {
   const details = { name: error?.name, message: error?.message };
@@ -84,7 +85,10 @@ export const authenticateZimbra = async (email, password, { baseUrl = config.zim
       throw new MailError('Identifiant ou mot de passe de messagerie incorrect.', 401);
     }
 
-    console.error(`[${timestamp()}] [zimbra:auth] Fault Zimbra (${response.status}):`, { errorCode, faultReason });
+    console.error(
+      `[${timestamp()}] [zimbra:auth] Fault Zimbra (${response.status}):`,
+      sanitizeLog(JSON.stringify({ errorCode, faultReason }))
+    );
     throw new MailError(`Échec d'authentification Zimbra : ${faultReason || 'erreur de connexion'}`, 502);
   }
 
@@ -139,7 +143,10 @@ export const uploadZimbraAttachment = async (
     return match[1];
   }
 
-  console.error(`[${timestamp()}] [zimbra:upload] Réponse inattendue (HTTP ${response.status}):`, rawText);
+  console.error(
+    `[${timestamp()}] [zimbra:upload] Réponse inattendue (HTTP ${response.status}):`,
+    sanitizeLog(rawText).slice(0, 500)
+  );
   throw new MailError("Échec du téléversement de l'attestation sur le serveur de messagerie.", 502);
 };
 
@@ -205,12 +212,15 @@ export const sendZimbraMail = async (
 
   if (data?.Body?.Fault) {
     const reason = data.Body.Fault.Reason?.Text || "Erreur lors de l'envoi";
-    console.error(`[${timestamp()}] [zimbra:send] Échec SendMsg:`, data.Body.Fault);
+    console.error(`[${timestamp()}] [zimbra:send] Échec SendMsg:`, sanitizeLog(JSON.stringify(data.Body.Fault)));
     throw new MailError(`Échec de l'envoi du mail via Zimbra : ${reason}`, 502);
   }
 
   if (!response.ok || !data?.Body?.SendMsgResponse) {
-    console.error(`[${timestamp()}] [zimbra:send] Réponse inattendue (HTTP ${response.status}):`, data);
+    console.error(
+      `[${timestamp()}] [zimbra:send] Réponse inattendue (HTTP ${response.status}):`,
+      sanitizeLog(JSON.stringify(data))
+    );
     throw new MailError("Échec de la distribution de l'e-mail par le serveur de messagerie.", 502);
   }
 
